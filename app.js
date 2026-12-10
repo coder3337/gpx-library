@@ -128,13 +128,13 @@ async function signIn(prompt){
 function enterApp(fresh){
   $('#whoTxt').textContent=st.email; $('#switchBtn').hidden=false; $('#outBtn').hidden=false; hideLogin();
   if(fresh&&matchMedia('(max-width:760px)').matches)$('#side').classList.add('open');
-  let saved=null;try{saved=JSON.parse(ls.get('gpx.root.'+st.email)||'null')}catch(e){}
+  st.roots=loadRoots();
   renderTop();
-  if(saved){setRoot(saved)}else{openPicker()}
+  if(st.roots.length){initRoots()}else{renderTree();openPicker()}
 }
 function signOut(){
   const t=st.token;
-  clearAll();st.token=null;st.exp=0;st.email=null;st.root=null;st.nodes={};st.files={};ss.del('gpx.sess');st.cache.clear();idb.clear();
+  clearAll();st.token=null;st.exp=0;st.email=null;st.roots=[];st.nodes={};st.files={};ss.del('gpx.sess');st.cache.clear();idb.clear();
   try{if(t&&window.google)google.accounts.oauth2.revoke(t,()=>{})}catch(e){}
   $('#whoTxt').textContent='Not signed in';$('#switchBtn').hidden=true;$('#outBtn').hidden=true;
   $('#tree').replaceChildren(el('div',{className:'empty',textContent:'Signed out.'}));
@@ -167,7 +167,7 @@ const qEsc=s=>s.replace(/\\/g,'\\\\').replace(/'/g,"\\'");
 
 /* ---------- folder picker ---------- */
 let pk={stack:[]};
-function openPicker(){pk.stack=[{id:'root',name:'My Drive'}];openM('#mPick');pkLoad()}
+function openPicker(){pk.stack=[{id:'root',name:'My Drive'}];$('#pkTitle').textContent=st.roots&&st.roots.length?'Add a folder from Drive':'Choose your GPX folder';openM('#mPick');pkLoad()}
 $('#pkMy').onclick=()=>{pk.stack=[{id:'root',name:'My Drive'}];pkLoad()};
 $('#pkShared').onclick=()=>{pk.stack=[{id:'shared',name:'Shared with me'}];pkLoad()};
 async function pkLoad(){
@@ -186,19 +186,50 @@ $('#pkUse').onclick=async()=>{
   const cur=pk.stack[pk.stack.length-1];
   let root={id:cur.id,name:cur.name};
   if(cur.id==='root'){try{const j=await (await api('files/root?fields=id,name')).json();root={id:j.id,name:'My Drive'}}catch(e){}}
-  closeM('#mPick'); clearAll(); ls.set('gpx.root.'+st.email,JSON.stringify(root)); setRoot(root);
+  closeM('#mPick'); addRoot(root);
 };
 
 /* ---------- library tree ---------- */
 function renderTop(){
   const t=$('#topActs');t.replaceChildren();
   if(!st.email){t.append($('#signBtn')||el('button'));return}
-  t.append(el('button',{textContent:'Change folder',onclick:openPicker}),el('button',{className:'pri',textContent:'Draw new route',onclick:startDraw}),el('button',{textContent:'Refresh',onclick:()=>{st.nodes={};loadNode(st.root.id).then(renderTree)}}));
+  t.append(el('button',{textContent:'Add folder',title:'Add another Drive folder to the library',onclick:openPicker}),el('button',{className:'pri',textContent:'Draw new route',onclick:startDraw}),el('button',{textContent:'Refresh',onclick:refreshAll}));
 }
-async function setRoot(r){
-  st.root=r; st.open=new Set([r.id]); st.nodes={}; setTarget(r);
-  $('#tree').replaceChildren(el('div',{className:'empty',textContent:'Loading '+r.name+'…'}));
-  try{await loadNode(r.id);renderTree()}catch(e){$('#tree').replaceChildren(el('div',{className:'empty',textContent:'Could not open that folder: '+e.message}))}
+/* ---------- library folders (several Drive folders, remembered per Google account) ---------- */
+function loadRoots(){
+  let r=null;try{r=JSON.parse(ls.get('gpx.roots.'+st.email)||'null')}catch(e){}
+  if(!Array.isArray(r)){let one=null;try{one=JSON.parse(ls.get('gpx.root.'+st.email)||'null')}catch(e){}r=one?[one]:[]}
+  return r.filter(x=>x&&x.id);
+}
+function saveRoots(){ls.set('gpx.roots.'+st.email,JSON.stringify(st.roots.map(r=>({id:r.id,name:r.name}))));ls.del('gpx.root.'+st.email)}
+async function initRoots(){
+  st.open=new Set(st.roots.map(r=>r.id));st.nodes={};
+  if(!st.target||!st.roots.some(r=>r.id===st.target.id))setTarget(st.roots[0]);
+  $('#tree').replaceChildren(el('div',{className:'empty',textContent:'Loading your folders…'}));
+  await Promise.all(st.roots.map(r=>loadNode(r.id).catch(e=>{r.err=e.message})));
+  renderTree();
+}
+async function addRoot(r){
+  if(st.roots.some(x=>x.id===r.id)){toast(r.name+' is already in your library');return}
+  st.roots.push(r);saveRoots();st.open.add(r.id);
+  if(!st.target)setTarget(r);
+  renderTree();
+  try{await loadNode(r.id)}catch(e){r.err=e.message}
+  renderTree();toast('Added '+r.name);
+}
+function inRoot(fid,rootId){let p=fid;const seen=new Set();while(p&&!seen.has(p)){if(p===rootId)return true;seen.add(p);p=st.fpar&&st.fpar[p]}return false}
+async function removeRoot(r){
+  if(!await ask('Remove '+r.name+' from the library?','This only removes it from this list. Nothing is deleted from Google Drive.','',{input:false,ok:'Remove'}))return;
+  for(const id of Object.keys(st.files)){const f=st.files[id];if(inRoot(f.parent,r.id)){st.loading.delete(id);if(st.layers[id])hideTrack(id)}}
+  st.roots=st.roots.filter(x=>x.id!==r.id);saveRoots();
+  if(st.target&&inRoot(st.target.id,r.id)){if(st.roots[0])setTarget(st.roots[0]);else{st.target=null;$('#foot').textContent='Add a folder to save new routes'}}
+  renderTree();
+}
+async function refreshAll(){
+  const opened=[...st.open];st.nodes={};
+  await Promise.all(st.roots.map(r=>loadNode(r.id).then(()=>{delete r.err}).catch(e=>{r.err=e.message})));
+  for(const id of opened){if(!st.nodes[id]){try{await loadNode(id)}catch(e){}}}
+  renderTree();toast('Library refreshed');
 }
 async function loadNode(id){
   const fs=await listChildren(`'${qEsc(id)}' in parents and trashed=false`);
@@ -208,9 +239,10 @@ async function loadNode(id){
 }
 function setTarget(f){st.target=f;$('#foot').textContent='New routes save to: '+f.name;document.querySelectorAll('.it.sel').forEach(x=>x.classList.remove('sel'));const r=document.querySelector(`[data-fid="${CSS.escape(f.id)}"]`);if(r)r.classList.add('sel')}
 function renderTree(){
-  const ul=el('ul');ul.append(folderLi(st.root));$('#tree').replaceChildren(ul);
+  if(!st.roots||!st.roots.length){$('#tree').replaceChildren(el('div',{className:'empty'},'No folders yet. ',el('button',{textContent:'Add a Drive folder',onclick:openPicker})));return}
+  const ul=el('ul');st.roots.forEach(r=>ul.append(folderLi(r,true)));$('#tree').replaceChildren(ul);
 }
-function folderLi(f){
+function folderLi(f,isRoot){
   const li=el('li'),n=st.nodes[f.id],open=st.open.has(f.id);
   const files=n?n.files:[];
   const on=files.filter(x=>st.layers[x.id]||st.loading.has(x.id)).length;
@@ -220,7 +252,13 @@ function folderLi(f){
     el('button',{className:'car',textContent:open?'▾':'▸',ariaLabel:open?'Collapse':'Expand',onclick:async()=>{if(open)st.open.delete(f.id);else{st.open.add(f.id);if(!st.nodes[f.id]){try{await loadNode(f.id)}catch(e){toast(e.message,1)}}}renderTree()}}),
     cb,
     el('span',{className:'nm',textContent:f.name,title:'Click to make this the save folder for new routes',onclick:()=>setTarget({id:f.id,name:f.name})}),
-    el('span',{className:'ct',textContent:n?String(files.length):''}));
+    el('span',{className:'ct',textContent:n?String(files.length):(f.err?'!':'')}));
+  if(isRoot){
+    if(f.err)row.title='Could not open: '+f.err;
+    const acts=el('span',{className:'acts'},el('button',{textContent:'Make save folder',onclick:()=>{closeCtx();setTarget({id:f.id,name:f.name})}}),el('button',{textContent:'Remove from library',onclick:()=>{closeCtx();removeRoot(f)}}));
+    row.append(el('button',{className:'more',textContent:'⋯',title:'Folder actions',ariaLabel:'Actions for '+f.name,onclick:e=>{e.stopPropagation();const was=acts.classList.contains('on');closeCtx();if(!was)acts.classList.add('on')}}),acts);
+    row.oncontextmenu=e=>{e.preventDefault();closeCtx();acts.classList.add('on')};
+  }
   row.dataset.fid=f.id; li.append(row);
   if(open&&n){
     const ul=el('ul');
