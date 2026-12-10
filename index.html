@@ -375,7 +375,7 @@ async function loadNode(id){
   const fs=await listChildren(`'${qEsc(id)}' in parents and trashed=false`);
   st.nodes[id]={folders:fs.filter(f=>f.mimeType===FOLDER),files:fs.filter(f=>/\.gpx$/i.test(f.name))};
   st.fpar=st.fpar||{};st.nodes[id].folders.forEach(f=>st.fpar[f.id]=id);
-  st.nodes[id].files.forEach(f=>st.files[f.id]={...f,parent:id});
+  st.nodes[id].files.forEach(f=>{f.parent=id;st.files[f.id]=f});
 }
 function setTarget(f){st.target=f;$('#foot').textContent='New routes save to: '+f.name;document.querySelectorAll('.it.sel').forEach(x=>x.classList.remove('sel'));const r=document.querySelector(`[data-fid="${CSS.escape(f.id)}"]`);if(r)r.classList.add('sel')}
 function renderTree(){
@@ -449,15 +449,16 @@ function fileLi(f){
   row.oncontextmenu=e=>{e.preventDefault();openCtx(e.clientX,e.clientY,f.id)};
   return el('li',{},row);
 }
-async function renameFile(f){
-  const base=f.name.replace(/\.gpx$/i,'');
+async function renameFile(f0){
+  const f=st.files[f0.id]||f0, old=f.name, base=old.replace(/\.gpx$/i,'');
   const v=await askName('Rename track','Renames the file in Google Drive.',base); if(!v||v===base)return;
+  const nm=/\.gpx$/i.test(v)?v:v+'.gpx';
+  const apply=n=>{f.name=n;const n_=st.nodes[f.parent];if(n_){const x=n_.files.find(y=>y.id===f.id);if(x)x.name=n;n_.files.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}))}if(st.layers[f.id])st.layers[f.id].name=n;if(dr.editFile&&dr.editFile.id===f.id)dr.editFile.name=n;renderTree();if(st.infoId===f.id&&$('#info').style.display!=='none'&&!dr.on)showInfo(f.id)};
+  apply(nm);
   try{
-    const nm=/\.gpx$/i.test(v)?v:v+'.gpx';
     await api('files/'+encodeURIComponent(f.id)+'?supportsAllDrives=true',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:nm})});
-    f.name=nm; if(st.files[f.id])st.files[f.id].name=nm; if(st.layers[f.id])st.layers[f.id].name=nm;
-    renderTree(); toast('Renamed to '+nm);
-  }catch(e){toast('Rename failed: '+e.message,1)}
+    toast('Renamed to '+nm);
+  }catch(e){apply(old);toast('Rename failed: '+e.message,1)}
 }
 
 async function getText(id){if(st.layers[id])return st.layers[id].txt;return (await api('files/'+encodeURIComponent(id)+'?alt=media&supportsAllDrives=true')).text()}
