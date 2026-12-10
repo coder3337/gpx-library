@@ -127,6 +127,9 @@ html.sess #login{display:none}
 .lfoot{margin-top:20px;font-size:12.5px;color:#8fa898}
 .lfoot button{background:none;border:0;color:#cfe2d6;text-decoration:underline;padding:0;min-height:0;font-size:12.5px}
 @media(prefers-reduced-motion:reduce){#topo,#topo .route,#topo .halo,#topo .ping,.lcard,.lcard .mark{animation:none}#topo .route,#topo .halo{stroke-dashoffset:0}}
+.shl{display:flex;flex-direction:column;gap:8px}
+.shl button{display:flex;flex-direction:column;align-items:flex-start;text-align:left;padding:12px 14px;min-height:56px;border-radius:12px}
+.shl button b{font-weight:500}.shl button span{font-size:13px;color:var(--mute)}
 #closeSide,#scrim{display:none}
 #side{position:relative}
 #resizer{position:absolute;top:0;right:-4px;width:8px;height:100%;cursor:col-resize;z-index:5;touch-action:none}
@@ -270,6 +273,12 @@ body.drawing .leaflet-bottom{display:none}
   <div class="right"><button data-close>Cancel</button><button class="pri" id="pkUse">Use this folder</button></div>
 </div></div>
 
+<div class="modal" id="mShare"><div class="card">
+  <h2 id="shTitle">Share</h2>
+  <p id="shSub"></p>
+  <div class="shl" id="shList"></div>
+  <div class="right"><button data-close>Close</button></div>
+</div></div>
 <div class="modal" id="mName"><div class="card">
   <h2 id="nmTitle">Name</h2>
   <p id="nmSub"></p>

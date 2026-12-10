@@ -300,7 +300,27 @@ function gpxFile(f,t){
   for(const type of ['application/gpx+xml','application/octet-stream']){const file=new File([t],f.name,{type});try{if(navigator.canShare&&navigator.canShare({files:[file]}))return file}catch(e){}}
   return null;
 }
+function isPhone(){return matchMedia('(pointer:coarse)').matches&&matchMedia('(max-width:900px)').matches}
 async function shareFile(f0){
+  if(!isPhone())return shareDialog(st.files[f0.id]||f0);
+  return nativeShare(f0);
+}
+function shareDialog(f){
+  $('#shTitle').textContent='Share '+f.name.replace(/\.gpx$/i,'');
+  $('#shSub').textContent='Send this route to your watch, a friend or another app.';
+  const opt=(t,d,fn)=>el('button',{onclick:fn},el('b',{textContent:t}),el('span',{textContent:d}));
+  const list=[
+    opt('Download GPX','Save the file to this computer.',()=>downloadFile(f)),
+    opt('Send to Garmin watch','Downloads the GPX and opens Garmin Connect Courses. Choose Import, pick the file, then Send to Device.',()=>{downloadFile(f);window.open('https://connect.garmin.com/modern/courses','_blank','noopener')}),
+    opt('Copy Google Drive link','Copies the file\'s Drive link. Only people the file is shared with in Drive can open it.',async()=>{
+      try{const j=await (await api('files/'+encodeURIComponent(f.id)+'?fields=webViewLink&supportsAllDrives=true')).json();await navigator.clipboard.writeText(j.webViewLink);toast('Drive link copied')}catch(e){toast('Could not copy the link: '+e.message,1)}}),
+    opt('Copy GPX text','Copies the file contents, to paste into another app.',async()=>{try{await navigator.clipboard.writeText(await getText(f.id));toast('GPX copied')}catch(e){toast('Could not copy: '+e.message,1)}})
+  ];
+  if(navigator.share&&navigator.canShare)list.push(opt('More apps…',"Opens your computer's share menu, where supported.",()=>{closeM('#mShare');nativeShare(f)}));
+  $('#shList').replaceChildren(...list);
+  openM('#mShare');
+}
+async function nativeShare(f0){
   const f=st.files[f0.id]||f0;
   let t;try{t=await getText(f.id)}catch(e){toast('Could not load '+f.name+': '+e.message,1);return}
   const file=gpxFile(f,t);
