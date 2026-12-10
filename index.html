@@ -16,7 +16,7 @@
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#141a17);--side:light-dark(#f5f6f4,#1b221e);--ink:light-dark(#1d2b24,#e4ebe6);--mute:light-dark(#5f6f66,#93a39a);--line:light-dark(#dde2de,#2c3631);--acc:#d4581c;--accInk:#fff;--hover:light-dark(#e9ece9,#242d28)}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif;display:grid;grid-template-columns:330px 1fr;overflow:hidden}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif;display:grid;grid-template-columns:var(--sw,330px) 1fr;overflow:hidden}
 h1,h2,h3{font-family:Outfit,system-ui,sans-serif;font-weight:600;margin:0}
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:8px 12px;min-height:38px}
@@ -89,9 +89,22 @@ code{background:var(--hover);padding:1px 5px;border-radius:4px;font-size:13px;ov
 #drawbar button,#drawbar select{min-height:34px;padding:5px 10px;font-size:14px}
 .who{flex-wrap:wrap}
 #closeSide,#scrim{display:none}
+#side{position:relative}
+#resizer{position:absolute;top:0;right:-4px;width:8px;height:100%;cursor:col-resize;z-index:5;touch-action:none}
+#resizer::after{content:"";position:absolute;top:0;bottom:0;left:3px;width:2px;background:transparent;transition:background .15s}
+#resizer:hover::after,#resizer.drag::after{background:var(--acc)}
+body.resizing{cursor:col-resize;user-select:none}
+.it.cur{background:light-dark(#fde3d5,#4a2a19);box-shadow:inset 3px 0 0 var(--acc)}
+.it.cur .nm{font-weight:500}
+#ctx{position:fixed;z-index:2500;display:none;flex-direction:column;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:4px;box-shadow:0 8px 24px rgba(0,0,0,.22);min-width:180px}
+#ctx.on{display:flex}
+#ctx .ttl{font-size:12px;color:var(--mute);padding:6px 10px 4px;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ctx button{border:0;text-align:left;min-height:34px;border-radius:6px}
+#ctx hr{border:0;border-top:1px solid var(--line);margin:4px 0}
 @media(max-width:760px){
 body{grid-template-columns:1fr}
 #side{position:fixed;inset:0 auto 0 0;width:min(340px,86vw);transform:translateX(-105%);transition:transform .22s ease;z-index:1500;padding-bottom:env(safe-area-inset-bottom)}
+#resizer{display:none}
 #side.open{transform:none;box-shadow:0 0 40px rgba(0,0,0,.4)}
 #scrim{position:fixed;inset:0;background:rgba(10,16,13,.45);z-index:1400}
 #side.open~#scrim{display:block}
@@ -134,8 +147,10 @@ body.drawing .leaflet-bottom{display:none}
   </div>
   <div id="tree"><div class="empty">Sign in with your Google account, then choose your GPX folder in Drive.</div></div>
   <div class="foot" id="foot">Save target: none</div>
+  <div id="resizer" title="Drag to resize" aria-hidden="true"></div>
 </aside>
 <div id="scrim"></div>
+<div id="ctx" role="menu"></div>
 <main id="mapwrap">
   <div id="map"></div>
   <button id="menuBtn">Library</button>
@@ -359,6 +374,7 @@ async function setRoot(r){
 async function loadNode(id){
   const fs=await listChildren(`'${qEsc(id)}' in parents and trashed=false`);
   st.nodes[id]={folders:fs.filter(f=>f.mimeType===FOLDER),files:fs.filter(f=>/\.gpx$/i.test(f.name))};
+  st.fpar=st.fpar||{};st.nodes[id].folders.forEach(f=>st.fpar[f.id]=id);
   st.nodes[id].files.forEach(f=>st.files[f.id]={...f,parent:id});
 }
 function setTarget(f){st.target=f;$('#foot').textContent='New routes save to: '+f.name;document.querySelectorAll('.it.sel').forEach(x=>x.classList.remove('sel'));const r=document.querySelector(`[data-fid="${CSS.escape(f.id)}"]`);if(r)r.classList.add('sel')}
@@ -386,20 +402,52 @@ function folderLi(f){
   }
   return li;
 }
+function trackActions(f){
+  const on=!!st.layers[f.id];
+  return [
+    ['Zoom to track',async()=>{st.closeIfMobile();if(!st.layers[f.id]){await showTrack(f.id,true);renderTree()}else fitLayer(f.id);selectTrack(f.id)}],
+    [on?'Hide from map':'Show on map',async()=>{if(on)hideTrack(f.id);else await showTrack(f.id,true);renderTree()}],
+    ['Edit route',()=>{st.closeIfMobile();editTrack(f)}],
+    ['Rename',()=>renameFile(f)],
+    ['Download GPX',()=>downloadFile(f)],
+    null,
+    ['Delete',()=>deleteFile(f)]
+  ];
+}
+function actButtons(f,after){
+  return trackActions(f).map(x=>x?el('button',{textContent:x[0],role:'menuitem',onclick:e=>{e.stopPropagation();after&&after();x[1]()}}):el('hr'));
+}
+function openCtx(x,y,id){
+  const f=st.files[id];if(!f)return;
+  const m=$('#ctx');closeCtx();
+  m.replaceChildren(el('div',{className:'ttl',textContent:f.name}),...actButtons(f,closeCtx));
+  m.classList.add('on');
+  const r=m.getBoundingClientRect();
+  m.style.left=Math.max(4,Math.min(x,innerWidth-r.width-4))+'px';
+  m.style.top=Math.max(4,Math.min(y,innerHeight-r.height-4))+'px';
+}
+function closeCtx(){$('#ctx').classList.remove('on');document.querySelectorAll('.acts.on').forEach(a=>a.classList.remove('on'))}
+function selectTrack(id,fromMap){
+  st.selId=id;
+  for(const k in st.layers){const l=st.layers[k];(l.lines||[]).forEach(pl=>pl.setStyle({weight:k===id?6:4,opacity:k===id||!id?1:.75}))}
+  if(st.layers[id]){st.layers[id].grp.bringToFront();showInfo(id)}
+  const f=st.files[id];
+  if(f){let p=f.parent;while(p){st.open.add(p);p=st.fpar&&st.fpar[p]}}
+  renderTree();
+  const row=document.querySelector('.it[data-tid="'+CSS.escape(id)+'"]');
+  if(row&&fromMap)row.scrollIntoView({block:'nearest',behavior:'smooth'});
+}
 function fileLi(f){
   const L_=st.layers[f.id];
   const cb=el('input',{type:'checkbox',checked:!!L_,ariaLabel:'Show '+f.name});
-  cb.onchange=async()=>{if(cb.checked)await showTrack(f.id,true);else hideTrack(f.id);renderTree()};
+  cb.onchange=async()=>{if(cb.checked){await showTrack(f.id,true);selectTrack(f.id)}else{hideTrack(f.id);renderTree()}};
   const sw=el('span',{className:'sw'});sw.style.background=L_?L_.color:'transparent';
-  const acts=el('span',{className:'acts'},
-    el('button',{textContent:'Zoom to track',onclick:async()=>{st.closeIfMobile();if(!st.layers[f.id]){await showTrack(f.id,true);renderTree()}else{fitLayer(f.id);showInfo(f.id)}}}),
-    el('button',{textContent:'Edit',title:'Edit the route on the map',onclick:()=>{st.closeIfMobile();editTrack(f)}}),
-    el('button',{textContent:'Rename',onclick:()=>renameFile(f)}),
-    el('button',{textContent:'Download',onclick:()=>downloadFile(f)}),
-    el('button',{textContent:'Delete',onclick:()=>deleteFile(f)}));
-  acts.onclick=()=>acts.classList.remove('on');
-  const more=el('button',{className:'more',textContent:'⋯',title:'Actions',ariaLabel:'Actions for '+f.name,onclick:e=>{e.stopPropagation();const was=acts.classList.contains('on');document.querySelectorAll('.acts.on').forEach(a=>a.classList.remove('on'));if(!was)acts.classList.add('on')}});
-  return el('li',{},el('div',{className:'it'},el('span',{className:'car'}),cb,sw,el('span',{className:'nm',textContent:f.name.replace(/\.gpx$/i,''),title:f.name,onclick:()=>{if(st.layers[f.id]){st.closeIfMobile();fitLayer(f.id);showInfo(f.id)}else cb.click()}}),more,acts));
+  const acts=el('span',{className:'acts'},...actButtons(f,closeCtx));
+  const more=el('button',{className:'more',textContent:'⋯',title:'Actions',ariaLabel:'Actions for '+f.name,onclick:e=>{e.stopPropagation();const was=acts.classList.contains('on');closeCtx();if(!was)acts.classList.add('on')}});
+  const row=el('div',{className:'it'+(st.selId===f.id?' cur':'')},el('span',{className:'car'}),cb,sw,el('span',{className:'nm',textContent:f.name.replace(/\.gpx$/i,''),title:f.name,onclick:()=>{if(st.layers[f.id]){st.closeIfMobile();fitLayer(f.id);selectTrack(f.id)}else cb.click()}}),more,acts);
+  row.dataset.tid=f.id;
+  row.oncontextmenu=e=>{e.preventDefault();openCtx(e.clientX,e.clientY,f.id)};
+  return el('li',{},row);
 }
 async function renameFile(f){
   const base=f.name.replace(/\.gpx$/i,'');
@@ -452,16 +500,18 @@ async function showTrack(id,fit){
     const g=parseGPX(txt);
     const color=COLORS[st.colorIx++%COLORS.length];
     const grp=L.featureGroup();
-    g.segs.forEach(s=>{const ll=s.map(p=>[p.lat,p.lon]);L.polyline(ll,{color:'#fff',weight:7,opacity:.75}).addTo(grp);L.polyline(ll,{color,weight:4}).addTo(grp)});
+    const lines=[];
+    g.segs.forEach(s=>{const ll=s.map(p=>[p.lat,p.lon]);L.polyline(ll,{color:'#fff',weight:7,opacity:.75}).addTo(grp);lines.push(L.polyline(ll,{color,weight:4}).addTo(grp));L.polyline(ll,{color:'#000',opacity:0,weight:18}).addTo(grp)});
     g.wpts.forEach(w=>{const m=L.circleMarker([w.lat,w.lon],{radius:5,color,fillColor:'#fff',fillOpacity:1,weight:2}).addTo(grp);if(w.name)m.bindTooltip(w.name)});
     if(!g.segs.length&&!g.wpts.length){toast(f.name+' has no points',1);return}
-    grp.on('click',()=>showInfo(id));
+    grp.on('click',e=>{if(dr.on)return;L.DomEvent.stopPropagation(e);selectTrack(id,true)});
+    grp.on('contextmenu',e=>{if(dr.on)return;L.DomEvent.stopPropagation(e);L.DomEvent.preventDefault(e.originalEvent);selectTrack(id,true);const o=e.originalEvent,t=o.touches&&o.touches[0]||o;openCtx(t.clientX,t.clientY,id)});
     grp.addTo(map);
-    st.layers[id]={grp,color,name:f.name,stats:stats(g.segs),wpts:g.wpts.length,txt,segs:g.segs};
+    st.layers[id]={grp,lines,color,name:f.name,stats:stats(g.segs),wpts:g.wpts.length,txt,segs:g.segs};
     if(fit){fitLayer(id);showInfo(id)}
   }catch(e){toast('Could not load '+f.name+': '+e.message,1)}
 }
-function hideTrack(id){const l=st.layers[id];if(l){map.removeLayer(l.grp);delete st.layers[id]}if(st.infoId===id)$('#info').style.display='none'}
+function hideTrack(id){if(st.selId===id)st.selId=null;const l=st.layers[id];if(l){map.removeLayer(l.grp);delete st.layers[id]}if(st.infoId===id)$('#info').style.display='none'}
 function fitLayer(id){const b=st.layers[id]&&st.layers[id].grp.getBounds();if(b&&b.isValid())map.fitBounds(b,{padding:[40,40],maxZoom:16})}
 function fitAll(){const ids=Object.keys(st.layers);if(!ids.length)return;const b=L.latLngBounds([]);ids.forEach(i=>b.extend(st.layers[i].grp.getBounds()));if(b.isValid())map.fitBounds(b,{padding:[40,40],maxZoom:16})}
 function clearAll(){Object.keys(st.layers).forEach(hideTrack);st.colorIx=0;$('#info').style.display='none'}
@@ -631,7 +681,18 @@ $('#dSave').onclick=async()=>{
 };
 
 /* ---------- misc ---------- */
-document.addEventListener('click',e=>{if(!e.target.closest('.acts'))document.querySelectorAll('.acts.on').forEach(a=>a.classList.remove('on'))});
+document.addEventListener('click',e=>{if(!e.target.closest('.acts,#ctx'))closeCtx()});
+document.addEventListener('contextmenu',e=>{if(!e.target.closest('#ctx'))$('#ctx').classList.remove('on')},true);
+map.on('movestart zoomstart',()=>$('#ctx').classList.remove('on'));
+window.addEventListener('keydown',e=>{if(e.key==='Escape')closeCtx()});
+/* drag the panel edge to resize it */
+{const sw0=parseInt(ls.get('gpx.sw')||'',10);if(sw0>=240)document.body.style.setProperty('--sw',sw0+'px');
+const rz=$('#resizer');let drag=false;
+rz.addEventListener('pointerdown',e=>{drag=true;rz.setPointerCapture(e.pointerId);rz.classList.add('drag');document.body.classList.add('resizing');e.preventDefault()});
+rz.addEventListener('pointermove',e=>{if(!drag)return;const w=Math.round(Math.max(240,Math.min(e.clientX,innerWidth*.7)));document.body.style.setProperty('--sw',w+'px');map.invalidateSize({pan:false})});
+const end=()=>{if(!drag)return;drag=false;rz.classList.remove('drag');document.body.classList.remove('resizing');ls.set('gpx.sw',parseInt(getComputedStyle(document.body).getPropertyValue('--sw'),10)||330);map.invalidateSize()};
+rz.addEventListener('pointerup',end);rz.addEventListener('pointercancel',end);
+rz.addEventListener('dblclick',()=>{document.body.style.removeProperty('--sw');ls.del('gpx.sw');map.invalidateSize()});}
 const side=$('#side'),mobile=()=>matchMedia('(max-width:760px)').matches;
 const closeSide=()=>side.classList.remove('open');
 $('#menuBtn').onclick=()=>side.classList.add('open');
