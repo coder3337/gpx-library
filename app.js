@@ -238,6 +238,7 @@ function trackActions(f){
     [on?'Hide from map':'Show on map',async()=>{if(on)hideTrack(f.id);else await showTrack(f.id,true);renderTree()}],
     ['Edit route',()=>{st.closeIfMobile();editTrack(f)}],
     ['Rename',()=>renameFile(f)],
+    ['Share…',()=>shareFile(f)],
     ['Download GPX',()=>downloadFile(f)],
     null,
     ['Delete',()=>deleteFile(f)]
@@ -293,6 +294,27 @@ async function renameFile(f0){
 async function getText(id){if(st.layers[id])return st.layers[id].txt;return (await api('files/'+encodeURIComponent(id)+'?alt=media&supportsAllDrives=true')).text()}
 async function downloadFile(f){
   try{const t=await getText(f.id);const u=URL.createObjectURL(new Blob([t],{type:'application/gpx+xml'}));const a=el('a',{href:u,download:f.name});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),5000)}catch(e){toast('Download failed: '+e.message,1)}
+}
+/* Share a GPX file through the phone's share sheet (Garmin Connect, WhatsApp, email…); falls back to a download. */
+function gpxFile(f,t){
+  for(const type of ['application/gpx+xml','application/octet-stream']){const file=new File([t],f.name,{type});try{if(navigator.canShare&&navigator.canShare({files:[file]}))return file}catch(e){}}
+  return null;
+}
+async function shareFile(f0){
+  const f=st.files[f0.id]||f0;
+  let t;try{t=await getText(f.id)}catch(e){toast('Could not load '+f.name+': '+e.message,1);return}
+  const file=gpxFile(f,t);
+  if(!file){downloadFile(f);toast('Sharing files is not supported in this browser, so the GPX was downloaded instead.');return}
+  const go=()=>navigator.share({files:[file],title:f.name.replace(/\.gpx$/i,'')});
+  try{await go()}
+  catch(e){
+    if(e.name==='AbortError')return;
+    if(e.name==='NotAllowedError'){ /* the download took too long for the browser's tap window: ask for one more tap */
+      if(await ask('Share '+f.name+'?','The file is ready.','',{input:false,ok:'Share'})){try{await go()}catch(e2){if(e2.name!=='AbortError')toast('Share failed: '+e2.message,1)}}
+      return;
+    }
+    toast('Share failed: '+e.message,1);
+  }
 }
 async function deleteFile(f){
   if(!await ask('Delete '+f.name+'?','Moves the file to the Google Drive trash. You can restore it from Drive for 30 days.','',{input:false,ok:'Move to trash'}))return;
@@ -353,8 +375,9 @@ function showInfo(id){
   if(s.t0&&s.t1&&fmtDur(s.t0,s.t1))items.push(['Duration',fmtDur(s.t0,s.t1)]);
   if(s.t0)items.push(['Date',new Date(s.t0).toLocaleDateString()]);
   const stw=el('div',{className:'st'});items.forEach(([k,v])=>stw.append(el('span',{},el('b',{textContent:v}),k)));
-  const close=el('button',{textContent:'Close',onclick:()=>{box.style.display='none'}});close.style.cssText='float:right;min-height:26px;padding:2px 8px;font-size:12px;margin-left:8px';
-  box.append(close,h,stw);
+  const close=el('button',{textContent:'Close',onclick:()=>{box.style.display='none'}});close.style.cssText='float:right;min-height:30px;padding:2px 10px;font-size:13px;margin-left:6px';
+  const shr=el('button',{textContent:'Share',onclick:()=>st.files[id]&&shareFile(st.files[id])});shr.style.cssText=close.style.cssText;
+  box.append(close,shr,h,stw);
   const pts=l.segs.flat();if(pts.some(p=>p.ele!=null&&isFinite(p.ele)))box.append(profile(pts,l.color));
   box.style.display='block';
 }
