@@ -765,7 +765,8 @@ function readFilters(){
 }
 ['#fq','#fdMin','#fdMax','#fcMin','#fcMax','#ftFrom','#ftTo'].forEach(s_=>$(s_).addEventListener('input',()=>{clearTimeout(fT);fT=setTimeout(readFilters,250)}));
 $('#fArea').onchange=readFilters;
-$('#fBtn').onclick=()=>{const p=$('#fpanel');p.hidden=!p.hidden;$('#fBtn').setAttribute('aria-expanded',String(!p.hidden))};
+$('#fBtn').onclick=()=>{const p=$('#fpanel');p.hidden=!p.hidden;$('#fBtn').setAttribute('aria-expanded',String(!p.hidden));ls.set('gpx.fopen',p.hidden?'':'1')};
+if(ls.get('gpx.fopen')){$('#fpanel').hidden=false;$('#fBtn').setAttribute('aria-expanded','true')}
 $('#fClear').onclick=()=>{['#fq','#fdMin','#fdMax','#fcMin','#fcMax','#ftFrom','#ftTo'].forEach(s_=>$(s_).value='');$('#fArea').checked=false;readFilters()};
 map.on('moveend',()=>{if(fv.area)treeSoon()});
 
