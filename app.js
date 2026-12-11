@@ -160,7 +160,7 @@ async function listChildren(q){
   if(!navigator.onLine){const c=await idb.get('list:'+q);if(c)return c;throw new Error('You are offline and this folder has not been opened before')}
   let out=[],pt='';
   try{do{
-    const p=new URLSearchParams({q,pageSize:'1000',fields:'nextPageToken,files(id,name,mimeType,modifiedTime,size,capabilities(canRename,canEdit))',orderBy:'folder,name_natural',supportsAllDrives:'true',includeItemsFromAllDrives:'true'});
+    const p=new URLSearchParams({q,pageSize:'1000',fields:'nextPageToken,files(id,name,mimeType,modifiedTime,size,appProperties,capabilities(canRename,canEdit))',orderBy:'folder,name_natural',supportsAllDrives:'true',includeItemsFromAllDrives:'true'});
     if(pt)p.set('pageToken',pt);
     const j=await (await api('files?'+p)).json(); out=out.concat(j.files||[]); pt=j.nextPageToken;
   }while(pt);}
@@ -280,7 +280,7 @@ function trackActions(f){
   return [
     ['Zoom to track',async()=>{st.closeIfMobile();if(!st.layers[f.id]){await showTrack(f.id,true);renderTree()}else fitLayer(f.id);selectTrack(f.id)}],
     [on?'Hide from map':'Show on map',async()=>{if(on)hideTrack(f.id);else await showTrack(f.id,true);renderTree()}],
-    ['Edit route',()=>{st.closeIfMobile();editTrack(f)}],
+    isOwn(f)?['Edit route',()=>{st.closeIfMobile();editTrack(f)}]:['Edit as new route',()=>{st.closeIfMobile();editTrack(f,true)}],
     ['Rename',()=>renameFile(f)],
     ['Share…',()=>shareFile(f)],
     ['Copy share link',()=>copyShareLink(f)],
@@ -558,10 +558,14 @@ function routePts(){
 }
 function startDraw(){
   if(!st.target){toast('Choose a folder first.',1);return}
-  dr.editFile=null;beginDraw([],[]);
+  dr.editFile=null;dr.copyOf=null;beginDraw([],[]);
   toast((mobileQ()?'Tap':'Click')+' the map to add points. Drag a point to move it; tap a point to remove it.');
 }
-async function editTrack(f){
+/* Only files this app created (tagged with a private app property) can ever be overwritten.
+   Anything else (recorded activities, imports) opens as a copy and saves as a new file. */
+const isOwn=f=>!!(f&&f.appProperties&&f.appProperties.gpxlib==='1');
+async function editTrack(f,asCopy){
+  if(!isOwn(f))asCopy=true;
   if(!st.layers[f.id]){await showTrack(f.id,true);renderTree()}
   const l=st.layers[f.id];if(!l)return;
   const pts=l.segs.flat();if(pts.length<2){toast('This file has no track to edit.',1);return}
@@ -569,18 +573,19 @@ async function editTrack(f){
   const k=Math.max(1,Math.ceil((pts.length-1)/150)),wps=[],legs=[];
   for(let i=0;i<pts.length-1;i+=k){const j=Math.min(i+k,pts.length-1);wps.push(L.latLng(pts[i].lat,pts[i].lon));legs.push({pts:pts.slice(i,j+1),pending:false})}
   wps.push(L.latLng(pts[pts.length-1].lat,pts[pts.length-1].lon));
-  map.removeLayer(l.grp);dr.editFile=f;
   $('#dMode').value='straight';
+  if(asCopy){dr.editFile=null;dr.copyOf=f;beginDraw(wps,legs);toast('Editing a copy of '+f.name+'. The original stays untouched; saving creates a new file.');return}
+  map.removeLayer(l.grp);dr.editFile=f;dr.copyOf=null;
   beginDraw(wps,legs);
   toast('Editing '+f.name+'. Drag points to reshape; new points attach to the end.');
 }
 function beginDraw(wps,legs){
   dr.on=true;dr.wps=wps;dr.legs=legs;dr.hist=[];redraw();
   $('#drawbar').style.display='flex';map.getContainer().style.cursor='crosshair';$('#side').classList.remove('open');document.body.classList.add('drawing');
-  $('#dSave').textContent=dr.editFile?'Save changes':'Save to Drive';
+  $('#dSave').textContent=dr.editFile?'Save changes':dr.copyOf?'Save as new file':'Save to Drive';
 }
 function endDraw(){
-  const f=dr.editFile;dr.on=false;dr.wps=[];dr.legs=[];dr.editFile=null;redraw();
+  const f=dr.editFile;dr.on=false;dr.wps=[];dr.legs=[];dr.editFile=null;dr.copyOf=null;redraw();
   $('#drawbar').style.display='none';map.getContainer().style.cursor='';document.body.classList.remove('drawing');$('#info').style.display='none';
   if(f&&st.layers[f.id])st.layers[f.id].grp.addTo(map);
 }
@@ -604,7 +609,7 @@ function drawInfo(pts){
   const box=$('#info');box.replaceChildren();
   if(pts.length<2){box.style.display='none';return}
   const s=stats([pts]);
-  box.append(el('h3',{textContent:dr.editFile?'Editing '+dr.editFile.name.replace(/\.gpx$/i,''):'New route'}));
+  box.append(el('h3',{textContent:dr.editFile?'Editing '+dr.editFile.name.replace(/\.gpx$/i,''):dr.copyOf?'Copy of '+dr.copyOf.name.replace(/\.gpx$/i,''):'New route'}));
   const stw=el('div',{className:'st'});[['Distance',km(d)],['Climb',s.maxE!=null?Math.round(s.gain)+' m':'—'],['Descent',s.maxE!=null?Math.round(s.loss)+' m':'—'],['Points',String(dr.wps.length)]].forEach(([k,v])=>stw.append(el('span',{},el('b',{textContent:v}),k)));
   box.append(stw);
   if(pts.some(p=>p.ele!=null&&isFinite(p.ele)))box.append(profile(pts,'#d4581c'));
@@ -642,20 +647,24 @@ $('#dSave').onclick=async()=>{
   try{
     if(dr.editFile){
       const f=dr.editFile;
+      /* double-check with Drive right before writing: never overwrite a file the app didn't create */
+      const meta=await (await api('files/'+encodeURIComponent(f.id)+'?fields=appProperties&supportsAllDrives=true')).json();
+      if(!meta.appProperties||meta.appProperties.gpxlib!=='1'){toast('This file was not created by GPX Library, so it can only be saved as a new copy.',1);dr.editFile=null;dr.copyOf=f;return}
       if(!await ask('Save changes to '+f.name+'?','Overwrites the file in Google Drive. Drive keeps the previous version in its version history.','',{input:false,ok:'Overwrite'}))return;
       await api(UPLOAD+'/'+encodeURIComponent(f.id)+'?uploadType=media&supportsAllDrives=true',{method:'PATCH',headers:{'Content-Type':'application/gpx+xml'},body:toGPX(f.name.replace(/\.gpx$/i,''),pts)});
       forget(f.id);toast('Saved '+f.name);
       dr.editFile=null;endDraw();hideTrack(f.id);await showTrack(f.id,true);renderTree();
     }else{
-      const v=await askName('Save route','Saves a new GPX file into "'+st.target.name+'" in Google Drive. Click a folder name in the list to change where it goes.','New route '+new Date().toLocaleDateString());
+      const dest=dr.copyOf&&st.files[dr.copyOf.id]&&dr.copyOf.parent?{id:dr.copyOf.parent,name:(st.roots.find(r=>r.id===dr.copyOf.parent)||{}).name||(st.fname&&st.fname[dr.copyOf.parent])||st.target.name}:st.target;
+      const v=await askName('Save route','Saves a new GPX file into "'+dest.name+'" in Google Drive.'+(dr.copyOf?' The original file is not changed.':' Click a folder name in the list to change where it goes.'),dr.copyOf?dr.copyOf.name.replace(/\.gpx$/i,'')+' (edited)':'New route '+new Date().toLocaleDateString());
       if(!v)return;
       const nm=/\.gpx$/i.test(v)?v:v+'.gpx';
       const bd='gpxlib'+Math.random().toString(36).slice(2);
-      const mp=`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({name:nm,parents:[st.target.id],mimeType:'application/gpx+xml'})}\r\n--${bd}\r\nContent-Type: application/gpx+xml\r\n\r\n${toGPX(v.replace(/\.gpx$/i,''),pts)}\r\n--${bd}--`;
-      const j=await (await api(UPLOAD+'?uploadType=multipart&supportsAllDrives=true&fields=id,name,mimeType,modifiedTime',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+bd},body:mp})).json();
+      const mp=`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({name:nm,parents:[dest.id],mimeType:'application/gpx+xml',appProperties:{gpxlib:'1'}})}\r\n--${bd}\r\nContent-Type: application/gpx+xml\r\n\r\n${toGPX(v.replace(/\.gpx$/i,''),pts)}\r\n--${bd}--`;
+      const j=await (await api(UPLOAD+'?uploadType=multipart&supportsAllDrives=true&fields=id,name,mimeType,modifiedTime,appProperties',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+bd},body:mp})).json();
       toast('Saved '+j.name+' to Drive');
       endDraw();
-      const tid=st.target.id;await loadNode(tid);st.open.add(tid);renderTree();
+      const tid=dest.id;await loadNode(tid);st.open.add(tid);renderTree();
       await showTrack(j.id,true);renderTree();
     }
   }catch(e){toast('Save failed: '+e.message,1)}
