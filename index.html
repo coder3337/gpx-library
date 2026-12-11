@@ -146,6 +146,14 @@ html.sess #login{display:none}
 .it .sub{display:block;font-size:12px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .heat{position:absolute;pointer-events:none}
 #heatBtn.on{background:var(--acc);border-color:var(--acc);color:#fff}
+html.viewer #login{display:none}
+html.viewer body{grid-template-columns:1fr}html.viewer #side,html.viewer #menuBtn,html.viewer #scrim{display:none}
+#viewbar{display:none;position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:950;background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:8px 8px 8px 12px;gap:8px;align-items:center;box-shadow:0 6px 24px rgba(0,0,0,.18);max-width:calc(100% - 24px);flex-wrap:wrap;justify-content:center}
+html.viewer #viewbar{display:flex}
+@media(max-width:600px){#viewbar{left:52px;right:52px;top:10px;transform:none;max-width:none;padding:6px}#viewbar .vl{flex:1 1 100%;justify-content:center}#viewbar button,#viewbar a{flex:1;justify-content:center;white-space:nowrap}#viewbar .lg{display:none}}html.viewer #search{display:none}
+#viewbar .vl{display:flex;align-items:center;gap:8px;font-weight:500;overflow:hidden}#viewbar .vl svg{flex:none}
+#viewbar .vl span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46vw}
+#viewbar a{display:inline-flex;align-items:center;min-height:38px;padding:0 12px;border-radius:8px;border:1px solid var(--line);color:inherit;text-decoration:none;font-size:14px}
 #closeSide,#scrim{display:none}
 #side{position:relative}
 #resizer{position:absolute;top:0;right:-4px;width:8px;height:100%;cursor:col-resize;z-index:5;touch-action:none}
@@ -260,6 +268,7 @@ body.drawing .leaflet-bottom{display:none}
   <button id="menuBtn">Library</button>
   <form id="search" autocomplete="off"><input type="text" id="sIn" placeholder="Search places" aria-label="Search places"></form>
   <div id="sres"></div>
+  <div id="viewbar"><div class="vl"><img src="logo.svg" width="26" height="26" alt=""><span id="vName">Shared route</span></div><button id="vDl">Download<span class="lg"> GPX</span></button><a href="./" id="vOpen">Open<span class="lg"> GPX Library</span></a></div>
   <div id="drawbar">
     <span class="dist" id="dDist">0.00 km</span>
     <select id="dMode" aria-label="Routing">

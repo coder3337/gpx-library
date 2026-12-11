@@ -283,6 +283,7 @@ function trackActions(f){
     ['Edit route',()=>{st.closeIfMobile();editTrack(f)}],
     ['Rename',()=>renameFile(f)],
     ['Share…',()=>shareFile(f)],
+    ['Copy share link',()=>copyShareLink(f)],
     ['Download GPX',()=>downloadFile(f)],
     null,
     ['Delete',()=>deleteFile(f)]
@@ -292,6 +293,7 @@ function actButtons(f,after){
   return trackActions(f).map(x=>x?el('button',{textContent:x[0],role:'menuitem',onclick:e=>{e.stopPropagation();after&&after();x[1]()}}):el('hr'));
 }
 function openCtx(x,y,id){
+  if(id==='shared')return;
   const f=st.files[id];if(!f)return;
   const m=$('#ctx');closeCtx();
   m.replaceChildren(el('div',{className:'ttl',textContent:f.name}),...actButtons(f,closeCtx));
@@ -358,6 +360,7 @@ function shareDialog(f){
   const list=[
     opt('Download GPX','Save the file to this computer.',()=>downloadFile(f)),
     opt('Send to Garmin watch','Downloads the GPX and opens Garmin Connect Courses. Choose Import, pick the file, then Send to Device.',()=>{downloadFile(f);window.open('https://connect.garmin.com/modern/courses','_blank','noopener')}),
+    opt('Copy share link','A link anyone can open to view this route on the map, no sign-in needed. The route is inside the link; nothing is uploaded.',()=>{closeM('#mShare');copyShareLink(f)}),
     opt('Copy Google Drive link','Copies the file\'s Drive link. Only people the file is shared with in Drive can open it.',async()=>{
       try{const j=await (await api('files/'+encodeURIComponent(f.id)+'?fields=webViewLink&supportsAllDrives=true')).json();await navigator.clipboard.writeText(j.webViewLink);toast('Drive link copied')}catch(e){toast('Could not copy the link: '+e.message,1)}}),
     opt('Copy GPX text','Copies the file contents, to paste into another app.',async()=>{try{await navigator.clipboard.writeText(await getText(f.id));toast('GPX copied')}catch(e){toast('Could not copy: '+e.message,1)}})
@@ -476,14 +479,14 @@ function showInfo(id){
   if(s.t0)items.push(['Date',new Date(s.t0).toLocaleDateString()]);
   const stw=el('div',{className:'st'});items.forEach(([k,v])=>stw.append(el('span',{},el('b',{textContent:v}),k)));
   const close=el('button',{textContent:'Close',onclick:()=>{box.style.display='none'}});close.style.cssText='float:right;min-height:30px;padding:2px 10px;font-size:13px;margin-left:6px';
-  const shr=el('button',{textContent:'Share',onclick:()=>st.files[id]&&shareFile(st.files[id])});shr.style.cssText=close.style.cssText;
+  const shr=el('button',{textContent:id==='shared'?'Copy link':'Share',onclick:()=>{if(id==='shared'){navigator.clipboard.writeText(location.href).then(()=>toast('Link copied'),()=>toast('Copy the address from the address bar',1))}else if(st.files[id])shareFile(st.files[id])}});shr.style.cssText=close.style.cssText;
   box.append(close,shr,h,stw);
   const pts=l.segs.flat();
   if(pts.some(p=>p.ele!=null&&isFinite(p.ele))){
     const pd=profileData(pts);let up=-Infinity,dn=Infinity;pd.g.forEach(v=>{if(v!=null){if(v>up)up=v;if(v<dn)dn=v}});
     const climbDist=pts.reduce((a,p,i)=>i&&pd.e[i]!=null&&pd.e[i-1]!=null&&pd.e[i]>pd.e[i-1]?a+(pd.d[i]-pd.d[i-1]):a,0);
-    if(isFinite(up))stw.append(el('span',{},el('b',{textContent:Math.round(up)+'%'}),'Steepest climb'));
-    if(isFinite(dn))stw.append(el('span',{},el('b',{textContent:Math.round(-dn)+'%'}),'Steepest descent'));
+    if(isFinite(up)&&up>0.5)stw.append(el('span',{},el('b',{textContent:Math.round(up)+'%'}),'Steepest climb'));
+    if(isFinite(dn)&&dn<-0.5)stw.append(el('span',{},el('b',{textContent:Math.round(-dn)+'%'}),'Steepest descent'));
     if(climbDist>200)stw.append(el('span',{},el('b',{textContent:(s.gain/climbDist*100).toFixed(1)+'%'}),'Avg climb grade'));
     box.append(profile(pts,l.color,pd));
     box.append(el('div',{className:'glg'},...GRADE_BANDS.map(b=>{const sp=el('span',{textContent:b[2]});sp.style.setProperty('--c',b[1]);return sp})));
@@ -515,7 +518,7 @@ function profile(pts,color,pd){
     const area=path+`L${x(tot).toFixed(1)} ${H-B}L${L_} ${H-B}Z`;
     /* line coloured by steepness */
     const band={};let prevC=null;
-    for(let i=0;i<pts.length;i++){if(e[i]==null)continue;const c=g[i]==null?color:gradeColor(g[i]);const P=x(d[i]).toFixed(1)+' '+y(e[i]).toFixed(1);
+    for(let i=0;i<pts.length;i++){if(e[i]==null)continue;const c=g[i]==null?(prevC||GRADE_BANDS[0][1]):gradeColor(g[i]);const P=x(d[i]).toFixed(1)+' '+y(e[i]).toFixed(1);
       if(c!==prevC){if(prevC&&band.last)band[c]=(band[c]||'')+'M'+band.last;else band[c]=(band[c]||'')+'M'+P;prevC=c}
       band[c]+='L'+P;band.last=P}
     delete band.last;
@@ -790,10 +793,70 @@ function toggleHeat(){
   heat=new HeatLayer();heat.addTo(map);renderTop();
   indexLibrary(true).then(()=>{if(heat){const b=L.latLngBounds([]);libraryFiles().forEach(f=>{const s_=st.sum.get(f.id);if(s_&&s_.bb)b.extend([[s_.bb[0],s_.bb[1]],[s_.bb[2],s_.bb[3]]])});if(b.isValid()&&!Object.keys(st.layers).length)map.fitBounds(b,{padding:[30,30]})}});
 }
+/* ---------- read-only share links ----------
+   The route itself is packed into the link (#r=…): simplified points + elevation, compressed.
+   Nothing is uploaded anywhere, and the part after # is never sent to the web server. */
+function b64u(bytes){let s_='';for(let i=0;i<bytes.length;i+=0x8000)s_+=String.fromCharCode.apply(null,bytes.subarray(i,i+0x8000));return btoa(s_).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
+function unb64u(t){t=t.replace(/-/g,'+').replace(/_/g,'/');const s_=atob(t+'==='.slice((t.length+3)%4));const o=new Uint8Array(s_.length);for(let i=0;i<s_.length;i++)o[i]=s_.charCodeAt(i);return o}
+async function pack(str){
+  const raw=new TextEncoder().encode(str);
+  if(window.CompressionStream){const buf=await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer();return 'z'+b64u(new Uint8Array(buf))}
+  return 'u'+b64u(raw);
+}
+async function unpack(t){
+  const kind=t[0],bytes=unb64u(t.slice(1));
+  if(kind==='z'){if(!window.DecompressionStream)throw new Error('This browser is too old to open share links');const buf=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();return new TextDecoder().decode(buf)}
+  return new TextDecoder().decode(bytes);
+}
+/* Google polyline-style number encoding */
+function encNums(nums){let o='';for(let v of nums){v=v<0?~(v<<1):v<<1;while(v>=0x20){o+=String.fromCharCode((0x20|(v&0x1f))+63);v>>=5}o+=String.fromCharCode(v+63)}return o}
+function decNums(str){const o=[];let i=0;while(i<str.length){let r=0,sh=0,b;do{b=str.charCodeAt(i++)-63;r|=(b&0x1f)<<sh;sh+=5}while(b>=0x20);o.push(r&1?~(r>>1):r>>1)}return o}
+function simplifyForLink(pts,maxPts){
+  const out=[pts[0]];let last=pts[0];
+  for(let i=1;i<pts.length-1;i++){if(hav(last,pts[i])>=12){out.push(pts[i]);last=pts[i]}}
+  out.push(pts[pts.length-1]);
+  if(out.length<=maxPts)return out;
+  const k=out.length/maxPts,o2=[];for(let i=0;i<maxPts-1;i++)o2.push(out[Math.floor(i*k)]);o2.push(out[out.length-1]);return o2;
+}
+async function makeShareLink(name,pts){
+  const sp=simplifyForLink(pts,1500);
+  const coords=[],eles=[];let pl=0,pn=0,pe=0,hasE=sp.some(p=>p.ele!=null&&isFinite(p.ele));
+  for(const p of sp){const la=Math.round(p.lat*1e5),lo=Math.round(p.lon*1e5);coords.push(la-pl,lo-pn);pl=la;pn=lo;if(hasE){const e=Math.round((p.ele!=null&&isFinite(p.ele)?p.ele:pe));eles.push(e-pe);pe=e}}
+  const payload=JSON.stringify({v:1,n:name,c:encNums(coords),e:hasE?encNums(eles):''});
+  return location.origin+location.pathname+'#r='+await pack(payload);
+}
+async function readShareLink(hash){
+  const j=JSON.parse(await unpack(hash.slice(3)));
+  const c=decNums(j.c),e=j.e?decNums(j.e):null,pts=[];let la=0,lo=0,el_=0;
+  for(let i=0;i<c.length;i+=2){la+=c[i];lo+=c[i+1];const p={lat:la/1e5,lon:lo/1e5,ele:null};if(e){el_+=e[i/2];p.ele=el_}pts.push(p)}
+  return{name:String(j.n||'Shared route').slice(0,200),pts};
+}
+async function copyShareLink(f0){
+  const f=st.files[f0.id]||f0;
+  try{
+    const g=st.layers[f.id]?{segs:st.layers[f.id].segs}:(await loadTrack(f.id)).g;
+    const pts=g.segs.flat();if(pts.length<2){toast('This file has no track to share.',1);return}
+    const url=await makeShareLink(f.name.replace(/\.gpx$/i,''),pts);
+    try{await navigator.clipboard.writeText(url);toast('Share link copied. Anyone with the link can view this route, no sign-in needed.')}
+    catch(e){await ask('Share link','Copy this link. Anyone with it can view the route without signing in.',url,{ok:'Done'})}
+  }catch(e){toast('Could not make a link: '+e.message,1)}
+}
+async function openViewer(){
+  let r;try{r=await readShareLink(location.hash)}catch(e){document.documentElement.classList.remove('viewer');toast('This share link is broken or incomplete.',1);return false}
+  document.documentElement.classList.add('viewer');hideLogin();map.invalidateSize();
+  const id='shared';Object.keys(st.layers).forEach(hideTrack);
+  st.files[id]={id,name:r.name+'.gpx',parent:null};
+  addTrack(id,{txt:toGPX(r.name,r.pts),g:{segs:[r.pts],wpts:[]}});
+  $('#vName').textContent=r.name;document.title=r.name+' · GPX Library';
+  $('#vDl').onclick=()=>downloadFile(st.files[id]);
+  fitLayer(id);showInfo(id);
+  return true;
+}
+addEventListener('hashchange',()=>{if(/^#r=/.test(location.hash))openViewer();else if(document.documentElement.classList.contains('viewer'))location.reload()});
 /* ---------- misc ---------- */
 window.addEventListener('unhandledrejection',e=>{const m=(e.reason&&e.reason.message)||String(e.reason||'');if(m&&m!=='Signed out')toast('Something went wrong: '+m,1)});
 /* restore a session from this tab after a refresh */
-(()=>{let sv=null;try{sv=JSON.parse(ss.get('gpx.sess')||'null')}catch(e){}
+(async()=>{if(/^#r=/.test(location.hash)&&await openViewer())return;let sv=null;try{sv=JSON.parse(ss.get('gpx.sess')||'null')}catch(e){}
   if(sv&&sv.t&&sv.email&&sv.exp>Date.now()+30000){st.token=sv.t;st.exp=sv.exp;st.email=sv.email;enterApp(false)}
   else{ss.del('gpx.sess');showLogin(false)}})();
 
