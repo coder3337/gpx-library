@@ -19,10 +19,10 @@ const map = L.map('map',{zoomControl:true,preferCanvas:true,renderer:L.canvas({t
 const OSM='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 const bases = {
   'Topo with contours (OpenTopoMap)': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{maxZoom:17,maxNativeZoom:17,attribution:OSM+', SRTM | &copy; OpenTopoMap (CC-BY-SA)'}),
-  'Esri World Topo': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles &copy; Esri'}),
+  'Esri World Topo (personal use)': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles &copy; Esri'}),
   'Street (OpenStreetMap)': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:OSM}),
   'Cycling (CyclOSM)': L.tileLayer('https://{s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png',{maxZoom:20,attribution:OSM+' | CyclOSM'}),
-  'Satellite (Esri)': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles &copy; Esri, Maxar, Earthstar Geographics'})
+  'Satellite (Esri, personal use)': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles &copy; Esri, Maxar, Earthstar Geographics'})
 };
 const tfKey=ls.get('gpx.tf');
 if(tfKey){
@@ -147,6 +147,7 @@ $('#switchBtn').onclick=()=>{clearAll();st.email=null;st.token=null;ss.del('gpx.
 $('#outBtn').onclick=signOut;
 
 async function api(path,opts={},retry=true){
+  if(!navigator.onLine)throw new TypeError('offline');
   if(!st.token||Date.now()>st.exp) await needAuth();
   const url=path.startsWith('http')?path:DRIVE+path;
   const r=await fetch(url,{...opts,headers:{Authorization:'Bearer '+st.token,...(opts.headers||{})}});
@@ -154,13 +155,17 @@ async function api(path,opts={},retry=true){
   if(!r.ok){let m=r.status+'';try{m=(await r.json()).error.message}catch(e){}throw new Error(m)}
   return r;
 }
+/* folder listings are remembered in this browser so the library still opens offline */
 async function listChildren(q){
+  if(!navigator.onLine){const c=await idb.get('list:'+q);if(c)return c;throw new Error('You are offline and this folder has not been opened before')}
   let out=[],pt='';
-  do{
+  try{do{
     const p=new URLSearchParams({q,pageSize:'1000',fields:'nextPageToken,files(id,name,mimeType,modifiedTime,size,capabilities(canRename,canEdit))',orderBy:'folder,name_natural',supportsAllDrives:'true',includeItemsFromAllDrives:'true'});
     if(pt)p.set('pageToken',pt);
     const j=await (await api('files?'+p)).json(); out=out.concat(j.files||[]); pt=j.nextPageToken;
-  }while(pt);
+  }while(pt);}
+  catch(e){const c=await idb.get('list:'+q);if(c&&(e instanceof TypeError||!navigator.onLine))return c;throw e}
+  idb.put('list:'+q,out);
   return out;
 }
 const qEsc=s=>s.replace(/\\/g,'\\\\').replace(/'/g,"\\'");
@@ -413,7 +418,7 @@ async function loadTrack(id){
   const f=st.files[id],mt=(f&&f.modifiedTime)||'';
   const m=st.cache.get(id);if(m&&m.mt===mt)return m;
   let txt=null;const c=await idb.get(id);
-  if(c&&c.mt===mt&&mt)txt=c.txt;
+  if(c&&((c.mt===mt&&mt)||!navigator.onLine))txt=c.txt;
   else{txt=await (await api('files/'+encodeURIComponent(id)+'?alt=media&supportsAllDrives=true')).text();if(mt)idb.put(id,{mt,txt})}
   const v={mt,txt,g:parseGPX(txt)};st.cache.set(id,v);return v;
 }
@@ -670,6 +675,10 @@ window.startTopo=()=>{if(topoOn)return;topoOn=true;drawTopo();addEventListener('
 /* after sign-in, drop the animated SVG so it costs nothing while you use the map */
 window.stopTopo=()=>{if(!topoOn)return;topoOn=false;removeEventListener('resize',onRs);setTimeout(()=>{if(!topoOn)svg.replaceChildren()},700)};
 $('#loginBtn').onclick=async()=>{const b=$('#loginBtn');b.disabled=true;try{await signIn((st.email||ls.get('gpx.email'))?'':'select_account')}finally{b.disabled=false}};
+const offUI=()=>{const off=!navigator.onLine;$('#offBadge').hidden=!off;$('#loginOff').hidden=!(off&&ls.get('gpx.email'));document.body.classList.toggle('offline',off)};
+addEventListener('online',()=>{offUI();toast('Back online')});addEventListener('offline',()=>{offUI();toast('You are offline. Tracks and map areas you have already opened still work.')});offUI();
+$('#loginOff').onclick=()=>{st.email=ls.get('gpx.email');$('#login').dataset.reauth='';enterApp(false)};
+if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 $('#loginOther').onclick=()=>{$('#login').dataset.reauth='';clearAll();st.email=null;signIn('select_account')};
 $('#loginSet').onclick=()=>$('#setBtn').click();
 }

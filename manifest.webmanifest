@@ -1,0 +1,15 @@
+{
+  "name": "GPX Library",
+  "short_name": "GPX Library",
+  "description": "Plan routes on contour maps and manage your GPX tracks in Google Drive.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0f1c16",
+  "theme_color": "#0f1c16",
+  "icons": [
+    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "apple-touch-icon.png", "sizes": "180x180", "type": "image/png"},
+    {"src": "logo.svg", "sizes": "any", "type": "image/svg+xml"}
+  ]
+}
