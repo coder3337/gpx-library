@@ -467,14 +467,34 @@ function showInfo(id){
   const close=el('button',{textContent:'Close',onclick:()=>{box.style.display='none'}});close.style.cssText='float:right;min-height:30px;padding:2px 10px;font-size:13px;margin-left:6px';
   const shr=el('button',{textContent:'Share',onclick:()=>st.files[id]&&shareFile(st.files[id])});shr.style.cssText=close.style.cssText;
   box.append(close,shr,h,stw);
-  const pts=l.segs.flat();if(pts.some(p=>p.ele!=null&&isFinite(p.ele)))box.append(profile(pts,l.color));
+  const pts=l.segs.flat();
+  if(pts.some(p=>p.ele!=null&&isFinite(p.ele))){
+    const pd=profileData(pts);let up=-Infinity,dn=Infinity;pd.g.forEach(v=>{if(v!=null){if(v>up)up=v;if(v<dn)dn=v}});
+    const climbDist=pts.reduce((a,p,i)=>i&&pd.e[i]!=null&&pd.e[i-1]!=null&&pd.e[i]>pd.e[i-1]?a+(pd.d[i]-pd.d[i-1]):a,0);
+    if(isFinite(up))stw.append(el('span',{},el('b',{textContent:Math.round(up)+'%'}),'Steepest climb'));
+    if(isFinite(dn))stw.append(el('span',{},el('b',{textContent:Math.round(-dn)+'%'}),'Steepest descent'));
+    if(climbDist>200)stw.append(el('span',{},el('b',{textContent:(s.gain/climbDist*100).toFixed(1)+'%'}),'Avg climb grade'));
+    box.append(profile(pts,l.color,pd));
+    box.append(el('div',{className:'glg'},...GRADE_BANDS.map(b=>{const sp=el('span',{textContent:b[2]});sp.style.setProperty('--c',b[1]);return sp})));
+  }
   box.style.display='block';
 }
+/* grade (%) at each point, measured over a ~100 m window so GPS noise doesn't create fake spikes */
+function grades(d,e){
+  const n=d.length,g=new Array(n).fill(null);let a=0,b=0;
+  for(let i=0;i<n;i++){if(e[i]==null)continue;
+    while(a<i&&d[i]-d[a]>50)a++;while(b<n-1&&d[b+1]-d[i]<=50)b++;
+    let ia=a,ib=b;while(ia<i&&e[ia]==null)ia++;while(ib>i&&e[ib]==null)ib--;
+    const run=d[ib]-d[ia];if(run>=20)g[i]=(e[ib]-e[ia])/run*100}
+  return g;
+}
+function profileData(pts){const d=[0];for(let i=1;i<pts.length;i++)d.push(d[i-1]+hav(pts[i-1],pts[i]));const e=pts.map(p=>p.ele!=null&&isFinite(p.ele)?p.ele:null);return{d,e,g:grades(d,e)}}
+const GRADE_BANDS=[[3,'#2f9e44','under 3%'],[6,'#94c11f','3–6%'],[10,'#f2b705','6–10%'],[15,'#f76707','10–15%'],[Infinity,'#d6336c','over 15%']];
+const gradeColor=v=>{const a=Math.abs(v);for(const b of GRADE_BANDS)if(a<b[0])return b[1];return GRADE_BANDS[4][1]};
 /* elevation profile: pts [{lat,lon,ele}] */
 let hoverM=null;
-function profile(pts,color){
-  const d=[0];for(let i=1;i<pts.length;i++)d.push(d[i-1]+hav(pts[i-1],pts[i]));
-  const e=pts.map(p=>p.ele!=null&&isFinite(p.ele)?p.ele:null);
+function profile(pts,color,pd){
+  pd=pd||profileData(pts);const d=pd.d,e=pd.e,g=pd.g;
   const ev=e.filter(x=>x!=null);let lo=Math.min(...ev),hi=Math.max(...ev);if(hi-lo<20){lo-=10;hi+=10}
   const wrap=el('div',{className:'prof'}),tip=el('div',{className:'tip'});
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');wrap.append(svg,tip);
@@ -482,12 +502,18 @@ function profile(pts,color){
     const x=v=>L_+(W-L_-4)*v/tot,y=v=>T+(H-T-B)*(1-(v-lo)/(hi-lo));
     let path='',first=true;for(let i=0;i<pts.length;i++){if(e[i]==null)continue;path+=(first?'M':'L')+x(d[i]).toFixed(1)+' '+y(e[i]).toFixed(1);first=false}
     const area=path+`L${x(tot).toFixed(1)} ${H-B}L${L_} ${H-B}Z`;
-    svg.innerHTML=`<path d="${area}" fill="${color}" opacity=".18"/><path d="${path}" fill="none" stroke="${color}" stroke-width="2"/>`+
+    /* line coloured by steepness */
+    const band={};let prevC=null;
+    for(let i=0;i<pts.length;i++){if(e[i]==null)continue;const c=g[i]==null?color:gradeColor(g[i]);const P=x(d[i]).toFixed(1)+' '+y(e[i]).toFixed(1);
+      if(c!==prevC){if(prevC&&band.last)band[c]=(band[c]||'')+'M'+band.last;else band[c]=(band[c]||'')+'M'+P;prevC=c}
+      band[c]+='L'+P;band.last=P}
+    delete band.last;
+    svg.innerHTML=`<path d="${area}" fill="${color}" opacity=".14"/>`+Object.entries(band).map(([c,pth])=>`<path d="${pth}" fill="none" stroke="${c}" stroke-width="2.4" stroke-linejoin="round"/>`).join('')+
       `<text x="${L_-4}" y="${T+8}" font-size="11" text-anchor="end" fill="currentColor" opacity=".7">${Math.round(hi)}</text><text x="${L_-4}" y="${H-B}" font-size="11" text-anchor="end" fill="currentColor" opacity=".7">${Math.round(lo)}</text>`+
       `<text x="${W-4}" y="${H-2}" font-size="11" text-anchor="end" fill="currentColor" opacity=".7">${km(tot)}</text><line id="pl" y1="${T}" y2="${H-B}" stroke="currentColor" opacity=".5" visibility="hidden"/>`;
     svg.onpointermove=ev=>{const r=svg.getBoundingClientRect(),px=ev.clientX-r.left;const dv=(px-L_)/(W-L_-4)*tot;let i=0;while(i<d.length-1&&d[i]<dv)i++;
       const ln=svg.querySelector('#pl');ln.setAttribute('x1',x(d[i]));ln.setAttribute('x2',x(d[i]));ln.setAttribute('visibility','visible');
-      tip.style.display='block';tip.style.left=Math.min(W-90,Math.max(0,x(d[i])+6))+'px';tip.textContent=km(d[i])+(e[i]!=null?' · '+Math.round(e[i])+' m':'');
+      tip.style.display='block';tip.style.left=Math.min(W-150,Math.max(0,x(d[i])+6))+'px';tip.textContent=km(d[i])+(e[i]!=null?' · '+Math.round(e[i])+' m':'')+(g[i]!=null?' · '+(g[i]>0?'+':'')+g[i].toFixed(1)+'%':'');
       const ll=[pts[i].lat,pts[i].lon];if(!hoverM)hoverM=L.circleMarker(ll,{radius:6,color:'#fff',weight:2,fillColor:color,fillOpacity:1}).addTo(map);else hoverM.setLatLng(ll).setStyle({fillColor:color}).addTo(map)};
     svg.onpointerleave=()=>{tip.style.display='none';const ln=svg.querySelector('#pl');if(ln)ln.setAttribute('visibility','hidden');if(hoverM)map.removeLayer(hoverM)};
   };
