@@ -128,7 +128,7 @@ async function signIn(prompt){
 function enterApp(fresh){
   $('#whoTxt').textContent=st.email; $('#switchBtn').hidden=false; $('#outBtn').hidden=false; hideLogin();
   if(fresh&&matchMedia('(max-width:760px)').matches)$('#side').classList.add('open');
-  st.roots=loadRoots();
+  st.roots=loadRoots();$('#find').hidden=false;
   renderTop();
   if(st.roots.length){initRoots()}else{renderTree();openPicker()}
 }
@@ -136,7 +136,7 @@ function signOut(){
   const t=st.token;
   clearAll();st.token=null;st.exp=0;st.email=null;st.roots=[];st.nodes={};st.files={};ss.del('gpx.sess');st.cache.clear();idb.clear();
   try{if(t&&window.google)google.accounts.oauth2.revoke(t,()=>{})}catch(e){}
-  $('#whoTxt').textContent='Not signed in';$('#switchBtn').hidden=true;$('#outBtn').hidden=true;
+  $('#whoTxt').textContent='Not signed in';$('#find').hidden=true;if(heat){map.removeLayer(heat);heat=null}st.sum.clear();$('#switchBtn').hidden=true;$('#outBtn').hidden=true;
   $('#tree').replaceChildren(el('div',{className:'empty',textContent:'Signed out.'}));
   const w=authWaiters;authWaiters=[];w.forEach(x=>x.rej(new Error('Signed out')));
   showLogin(false);
@@ -198,7 +198,7 @@ $('#pkUse').onclick=async()=>{
 function renderTop(){
   const t=$('#topActs');t.replaceChildren();
   if(!st.email){t.append($('#signBtn')||el('button'));return}
-  t.append(el('button',{textContent:'Add folder',title:'Add another Drive folder to the library',onclick:openPicker}),el('button',{className:'pri',textContent:'Draw new route',onclick:startDraw}),el('button',{textContent:'Refresh',onclick:refreshAll}));
+  t.append(el('button',{textContent:'Add folder',title:'Add another Drive folder to the library',onclick:openPicker}),el('button',{className:'pri',textContent:'Draw new route',onclick:startDraw}),el('button',{textContent:'Refresh',onclick:refreshAll}),el('button',{id:'heatBtn',className:heat?'on':'',textContent:'Heatmap',title:'Show every track in the library as a heatmap',onclick:toggleHeat}));
 }
 /* ---------- library folders (several Drive folders, remembered per Google account) ---------- */
 function loadRoots(){
@@ -239,12 +239,13 @@ async function refreshAll(){
 async function loadNode(id){
   const fs=await listChildren(`'${qEsc(id)}' in parents and trashed=false`);
   st.nodes[id]={folders:fs.filter(f=>f.mimeType===FOLDER),files:fs.filter(f=>/\.gpx$/i.test(f.name))};
-  st.fpar=st.fpar||{};st.nodes[id].folders.forEach(f=>st.fpar[f.id]=id);
+  st.fpar=st.fpar||{};st.fname=st.fname||{};st.nodes[id].folders.forEach(f=>{st.fpar[f.id]=id;st.fname[f.id]=f.name});
   st.nodes[id].files.forEach(f=>{f.parent=id;st.files[f.id]=f});
 }
 function setTarget(f){st.target=f;$('#foot').textContent='New routes save to: '+f.name;document.querySelectorAll('.it.sel').forEach(x=>x.classList.remove('sel'));const r=document.querySelector(`[data-fid="${CSS.escape(f.id)}"]`);if(r)r.classList.add('sel')}
 function renderTree(){
   if(!st.roots||!st.roots.length){$('#tree').replaceChildren(el('div',{className:'empty'},'No folders yet. ',el('button',{textContent:'Add a Drive folder',onclick:openPicker})));return}
+  if(filterActive())return renderResults();
   const ul=el('ul');st.roots.forEach(r=>ul.append(folderLi(r,true)));$('#tree').replaceChildren(ul);
 }
 function folderLi(f,isRoot){
@@ -310,14 +311,16 @@ function selectTrack(id,fromMap){
   const row=document.querySelector('.it[data-tid="'+CSS.escape(id)+'"]');
   if(row&&fromMap)row.scrollIntoView({block:'nearest',behavior:'smooth'});
 }
-function fileLi(f){
+function fileLi(f,sub){
   const L_=st.layers[f.id];
   const cb=el('input',{type:'checkbox',checked:!!L_||st.loading.has(f.id),ariaLabel:'Show '+f.name});
   cb.onchange=async()=>{if(cb.checked){await showTrack(f.id,true);selectTrack(f.id)}else{hideTrack(f.id);renderTree()}};
   const sw=el('span',{className:'sw'});sw.style.background=L_?L_.color:'transparent';
   const acts=el('span',{className:'acts'},...actButtons(f,closeCtx));
   const more=el('button',{className:'more',textContent:'⋯',title:'Actions',ariaLabel:'Actions for '+f.name,onclick:e=>{e.stopPropagation();const was=acts.classList.contains('on');closeCtx();if(!was)acts.classList.add('on')}});
-  const row=el('div',{className:'it'+(st.selId===f.id?' cur':'')},el('span',{className:'car'}),cb,sw,el('span',{className:'nm',textContent:f.name.replace(/\.gpx$/i,''),title:f.name,onclick:()=>{if(st.layers[f.id]){st.closeIfMobile();fitLayer(f.id);selectTrack(f.id)}else cb.click()}}),more,acts);
+  const nm=el('span',{className:'nm',textContent:f.name.replace(/\.gpx$/i,''),title:f.name,onclick:()=>{if(st.layers[f.id]){st.closeIfMobile();fitLayer(f.id);selectTrack(f.id)}else cb.click()}});
+  if(sub)nm.append(el('span',{className:'sub',textContent:sub}));
+  const row=el('div',{className:'it'+(st.selId===f.id?' cur':'')},el('span',{className:'car'}),cb,sw,nm,more,acts);
   row.dataset.tid=f.id;
   row.oncontextmenu=e=>{e.preventDefault();openCtx(e.clientX,e.clientY,f.id)};
   return el('li',{},row);
@@ -414,12 +417,15 @@ const idb=(()=>{let p=null;const open=()=>p||(p=new Promise((res,rej)=>{try{cons
   const tx=(mode,fn)=>open().then(db=>new Promise((res,rej)=>{const t=db.transaction('gpx',mode),os=t.objectStore('gpx');const r=fn(os);t.oncomplete=()=>res(r&&r.result);t.onerror=()=>rej(t.error)}));
   return{get:k=>tx('readonly',os=>os.get(k)).catch(()=>null),put:(k,v)=>tx('readwrite',os=>os.put(v,k)).catch(()=>{}),del:k=>tx('readwrite',os=>os.delete(k)).catch(()=>{}),clear:()=>tx('readwrite',os=>os.clear()).catch(()=>{})}})();
 function forget(id){st.cache.delete(id);idb.del(id)}
+async function fetchText(id,mt){
+  const c=await idb.get(id);
+  if(c&&((c.mt===mt&&mt)||!navigator.onLine))return c.txt;
+  const txt=await (await api('files/'+encodeURIComponent(id)+'?alt=media&supportsAllDrives=true')).text();if(mt)idb.put(id,{mt,txt});return txt;
+}
 async function loadTrack(id){
   const f=st.files[id],mt=(f&&f.modifiedTime)||'';
   const m=st.cache.get(id);if(m&&m.mt===mt)return m;
-  let txt=null;const c=await idb.get(id);
-  if(c&&((c.mt===mt&&mt)||!navigator.onLine))txt=c.txt;
-  else{txt=await (await api('files/'+encodeURIComponent(id)+'?alt=media&supportsAllDrives=true')).text();if(mt)idb.put(id,{mt,txt})}
+  const txt=await fetchText(id,mt);
   const v={mt,txt,g:parseGPX(txt)};st.cache.set(id,v);return v;
 }
 function addTrack(id,v){
@@ -681,6 +687,108 @@ $('#loginOff').onclick=()=>{st.email=ls.get('gpx.email');$('#login').dataset.rea
 if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 $('#loginOther').onclick=()=>{$('#login').dataset.reauth='';clearAll();st.email=null;signIn('select_account')};
 $('#loginSet').onclick=()=>$('#setBtn').click();
+}
+/* ---------- search, filters and heatmap ---------- */
+st.sum=new Map();                     /* id -> {mt,dist,gain,date,bb:[s,w,n,e],line:[[lat,lon]…]} */
+const fv={q:'',dMin:null,dMax:null,cMin:null,cMax:null,from:null,to:null,area:false};
+const num=v=>v===''||v==null?null:+v;
+function filterActive(){return !!(fv.q||fv.dMin!=null||fv.dMax!=null||fv.cMin!=null||fv.cMax!=null||fv.from||fv.to||fv.area)}
+const needSums=()=>fv.dMin!=null||fv.dMax!=null||fv.cMin!=null||fv.cMax!=null||fv.from||fv.to||fv.area;
+function summarize(g){
+  const s_=stats(g.segs);let S=90,W=180,N=-90,E=-180;const all=g.segs.flat();
+  all.forEach(p=>{if(p.lat<S)S=p.lat;if(p.lat>N)N=p.lat;if(p.lon<W)W=p.lon;if(p.lon>E)E=p.lon});
+  const lines=g.segs.map(sg=>{const k=Math.max(1,Math.ceil(sg.length/300));const o=[];for(let i=0;i<sg.length;i+=k)o.push([+sg[i].lat.toFixed(5),+sg[i].lon.toFixed(5)]);const l=sg[sg.length-1];o.push([+l.lat.toFixed(5),+l.lon.toFixed(5)]);return o});
+  return{dist:s_.dist,gain:s_.maxE!=null?s_.gain:null,date:s_.t0||null,bb:all.length?[S,W,N,E]:null,lines};
+}
+async function getSum(id){
+  const f=st.files[id],mt=(f&&f.modifiedTime)||'';
+  const m=st.sum.get(id);if(m&&m.mt===mt)return m;
+  const c=await idb.get('sum:'+id);if(c&&c.mt===mt&&mt){st.sum.set(id,c);return c}
+  const v={mt,...summarize(st.cache.has(id)?st.cache.get(id).g:parseGPX(await fetchText(id,mt)))};
+  st.sum.set(id,v);if(mt)idb.put('sum:'+id,v);return v;
+}
+/* load every subfolder of the library folders (names only) */
+let indexing=null;
+async function loadAllFolders(){
+  const q=st.roots.map(r=>r.id);const seen=new Set();
+  while(q.length){const batch=q.splice(0,6);await Promise.all(batch.map(async id=>{if(seen.has(id))return;seen.add(id);if(!st.nodes[id]){try{await loadNode(id)}catch(e){return}}st.nodes[id].folders.forEach(f=>q.push(f.id))}))}
+}
+function libraryFiles(){const out=[],seen=new Set();const walk=id=>{const n=st.nodes[id];if(!n||seen.has(id))return;seen.add(id);n.files.forEach(f=>out.push(f));n.folders.forEach(f=>walk(f.id))};st.roots.forEach(r=>walk(r.id));return out}
+async function indexLibrary(withSums){
+  if(indexing)return indexing;
+  indexing=(async()=>{
+    const foot=$('#foot'),prevT=st.target?'New routes save to: '+st.target.name:'';
+    foot.textContent='Scanning folders…';await loadAllFolders();
+    if(withSums){
+      const files=libraryFiles().filter(f=>{const m=st.sum.get(f.id);return !(m&&m.mt===(f.modifiedTime||''))});
+      let i=0,done=0;const total=files.length;
+      const work=async()=>{while(i<files.length){const f=files[i++];try{await getSum(f.id)}catch(e){}done++;if(done%3===0||done===total){foot.textContent='Analysing tracks '+done+' / '+total+'…';treeSoon();if(heat)heat.redraw()}}};
+      await Promise.all(Array.from({length:Math.min(6,total)},work));
+    }
+    foot.textContent=prevT;
+  })().finally(()=>{indexing=null;treeSoon();if(heat)heat.redraw()});
+  return indexing;
+}
+function folderPath(fid){const parts=[];let p=fid,g=0;while(p&&g++<20){const r=st.roots.find(x=>x.id===p);parts.unshift(r?r.name:(st.fname&&st.fname[p])||'');if(r)break;p=st.fpar&&st.fpar[p]}return parts.filter(Boolean).join(' › ')}
+function matches(f){
+  if(fv.q&&!f.name.toLowerCase().includes(fv.q))return false;
+  if(!needSums())return true;
+  const m=st.sum.get(f.id);if(!m)return false;
+  const km_=m.dist/1000;
+  if(fv.dMin!=null&&km_<fv.dMin)return false;if(fv.dMax!=null&&km_>fv.dMax)return false;
+  if(fv.cMin!=null&&!(m.gain>=fv.cMin))return false;if(fv.cMax!=null&&m.gain!=null&&m.gain>fv.cMax)return false;
+  if(fv.from||fv.to){if(!m.date)return false;const d=m.date.slice(0,10);if(fv.from&&d<fv.from)return false;if(fv.to&&d>fv.to)return false}
+  if(fv.area){if(!m.bb)return false;const b=map.getBounds();if(m.bb[2]<b.getSouth()||m.bb[0]>b.getNorth()||m.bb[3]<b.getWest()||m.bb[1]>b.getEast())return false}
+  return true;
+}
+function renderResults(){
+  const files=libraryFiles(),res=files.filter(matches).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));
+  const busy=!!indexing;
+  const head=el('div',{className:'rhead'},el('span',{textContent:(busy?'Searching… ':'')+res.length+' of '+files.length+' tracks match'}));
+  if(res.length)head.append(el('button',{textContent:'Show all on map',onclick:()=>showMany(res.map(f=>f.id))}),el('button',{textContent:'Hide all',onclick:()=>{res.forEach(f=>{st.loading.delete(f.id);if(st.layers[f.id])hideTrack(f.id)});renderTree()}}));
+  const ul=el('ul');res.slice(0,500).forEach(f=>{const m=st.sum.get(f.id);const bits=[folderPath(f.parent)];if(m){bits.push(km(m.dist));if(m.gain!=null)bits.push(Math.round(m.gain)+' m climb');if(m.date)bits.push(new Date(m.date).toLocaleDateString())}ul.append(fileLi(f,bits.filter(Boolean).join(' · ')))});
+  if(res.length>500)ul.append(el('li',{className:'empty',textContent:'Showing the first 500. Narrow the search to see more.'}));
+  if(!res.length&&!busy)ul.append(el('li',{className:'empty',textContent:'No tracks match.'}));
+  $('#tree').replaceChildren(head,ul);
+}
+let fT;
+function readFilters(){
+  fv.q=$('#fq').value.trim().toLowerCase();fv.dMin=num($('#fdMin').value);fv.dMax=num($('#fdMax').value);fv.cMin=num($('#fcMin').value);fv.cMax=num($('#fcMax').value);
+  fv.from=$('#ftFrom').value||null;fv.to=$('#ftTo').value||null;fv.area=$('#fArea').checked;
+  const nf=[fv.dMin,fv.dMax,fv.cMin,fv.cMax,fv.from,fv.to].filter(v=>v!=null).length+(fv.area?1:0);
+  $('#fBtn').textContent=nf?'Filters ('+nf+')':'Filters';$('#fBtn').classList.toggle('on',nf>0);
+  if(filterActive())indexLibrary(needSums());
+  renderTree();if(heat)heat.redraw();
+}
+['#fq','#fdMin','#fdMax','#fcMin','#fcMax','#ftFrom','#ftTo'].forEach(s_=>$(s_).addEventListener('input',()=>{clearTimeout(fT);fT=setTimeout(readFilters,250)}));
+$('#fArea').onchange=readFilters;
+$('#fBtn').onclick=()=>{const p=$('#fpanel');p.hidden=!p.hidden;$('#fBtn').setAttribute('aria-expanded',String(!p.hidden))};
+$('#fClear').onclick=()=>{['#fq','#fdMin','#fdMax','#fcMin','#fcMax','#ftFrom','#ftTo'].forEach(s_=>$(s_).value='');$('#fArea').checked=false;readFilters()};
+map.on('moveend',()=>{if(fv.area)treeSoon()});
+
+/* heatmap: every track in the library drawn as a faint line; overlaps add up to bright orange/yellow */
+const HeatLayer=L.Layer.extend({
+  onAdd(m){this._m=m;this._c=L.DomUtil.create('canvas','heat');m.getPanes().overlayPane.appendChild(this._c);m.on('moveend resize',this.redraw,this);m.on('zoomstart',this._hide,this);this.redraw()},
+  onRemove(m){m.off('moveend resize',this.redraw,this);m.off('zoomstart',this._hide,this);this._c.remove()},
+  _hide(){this._c.style.opacity=0},
+  redraw(){
+    const m=this._m;if(!m)return;const c=this._c,sz=m.getSize(),dpr=Math.min(2,devicePixelRatio||1);
+    c.width=sz.x*dpr;c.height=sz.y*dpr;c.style.width=sz.x+'px';c.style.height=sz.y+'px';c.style.opacity=1;
+    L.DomUtil.setPosition(c,m.containerPointToLayerPoint([0,0]));
+    const x=c.getContext('2d');x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,sz.x,sz.y);
+    x.globalCompositeOperation='lighter';x.lineCap='round';x.lineJoin='round';
+    const z=m.getZoom();x.lineWidth=z<8?3:z<12?2.5:3.5;x.strokeStyle='rgba(255,84,26,'+(z<8?0.75:z<11?0.45:0.28)+')';
+    const b=m.getBounds().pad(.2),S=b.getSouth(),N=b.getNorth(),W=b.getWest(),E=b.getEast();
+    const pick=filterActive()?f=>matches(f):()=>true;
+    for(const f of libraryFiles()){const s_=st.sum.get(f.id);if(!s_||!s_.bb||!pick(f))continue;const bb=s_.bb;if(bb[2]<S||bb[0]>N||bb[3]<W||bb[1]>E)continue;
+      x.beginPath();for(const ln of s_.lines){ln.forEach((p,i)=>{const q=m.latLngToContainerPoint(p);i?x.lineTo(q.x,q.y):x.moveTo(q.x,q.y)})}x.stroke()}
+  }
+});
+let heat=null;
+function toggleHeat(){
+  if(heat){map.removeLayer(heat);heat=null;renderTop();return}
+  heat=new HeatLayer();heat.addTo(map);renderTop();
+  indexLibrary(true).then(()=>{if(heat){const b=L.latLngBounds([]);libraryFiles().forEach(f=>{const s_=st.sum.get(f.id);if(s_&&s_.bb)b.extend([[s_.bb[0],s_.bb[1]],[s_.bb[2],s_.bb[3]]])});if(b.isValid()&&!Object.keys(st.layers).length)map.fitBounds(b,{padding:[30,30]})}});
 }
 /* ---------- misc ---------- */
 window.addEventListener('unhandledrejection',e=>{const m=(e.reason&&e.reason.message)||String(e.reason||'');if(m&&m!=='Signed out')toast('Something went wrong: '+m,1)});

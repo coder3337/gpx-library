@@ -134,6 +134,18 @@ html.sess #login{display:none}
 .shl button b{font-weight:500}.shl button span{font-size:13px;color:var(--mute)}
 .glg{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--mute);margin-top:4px}.glg span::before{content:'';display:inline-block;width:10px;height:3px;border-radius:2px;background:var(--c);margin-right:5px;vertical-align:middle}
 #offBadge{font-size:12px;background:#6b4a00;color:#fff;border-radius:999px;padding:2px 8px}
+.find{padding:10px 12px 4px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
+.frow{display:flex;gap:6px}.frow input{flex:1;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--bg);font-size:16px;min-height:40px}
+#fBtn[aria-expanded=true],#fBtn.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.fpanel{display:flex;flex-direction:column;gap:8px;font-size:13px;color:var(--mute);padding-bottom:6px}
+.fpanel label{display:flex;flex-direction:column;gap:4px}.fpanel label span{display:flex;gap:6px}
+.fpanel input[type=number],.fpanel input[type=date]{flex:1;width:0;border:1px solid var(--line);border-radius:8px;padding:7px 8px;background:var(--bg);font-size:16px;color:var(--ink)}
+.fpanel .chk{flex-direction:row;align-items:center;gap:8px;color:var(--ink)}.fpanel .chk input{width:18px;height:18px;accent-color:var(--acc)}
+.rhead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 8px 8px;font-size:13px;color:var(--mute)}
+.rhead button{min-height:30px;padding:3px 10px;font-size:13px}
+.it .sub{display:block;font-size:12px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.heat{position:absolute;pointer-events:none}
+#heatBtn.on{background:var(--acc);border-color:var(--acc);color:#fff}
 #closeSide,#scrim{display:none}
 #side{position:relative}
 #resizer{position:absolute;top:0;right:-4px;width:8px;height:100%;cursor:col-resize;z-index:5;touch-action:none}
@@ -225,6 +237,16 @@ body.drawing .leaflet-bottom{display:none}
     <div class="who"><span id="whoTxt">Not signed in</span><span id="offBadge" hidden>Offline</span><span class="row"><button id="switchBtn" hidden>Switch account</button><button id="outBtn" hidden>Sign out</button><button id="setBtn" title="Settings">Settings</button></span></div>
     <div class="row" id="topActs">
       <button class="pri" id="signBtn">Sign in with Google</button>
+    </div>
+  </div>
+  <div class="find" id="find" hidden>
+    <div class="frow"><input type="search" id="fq" placeholder="Search tracks" aria-label="Search tracks" autocomplete="off"><button id="fBtn" aria-expanded="false" title="Filters">Filters</button></div>
+    <div class="fpanel" id="fpanel" hidden>
+      <label>Distance (km)<span><input type="number" id="fdMin" min="0" step="1" placeholder="min" inputmode="decimal"><input type="number" id="fdMax" min="0" step="1" placeholder="max" inputmode="decimal"></span></label>
+      <label>Climb (m)<span><input type="number" id="fcMin" min="0" step="50" placeholder="min" inputmode="numeric"><input type="number" id="fcMax" min="0" step="50" placeholder="max" inputmode="numeric"></span></label>
+      <label>Date<span><input type="date" id="ftFrom" aria-label="From date"><input type="date" id="ftTo" aria-label="To date"></span></label>
+      <label class="chk"><input type="checkbox" id="fArea"> Only tracks in the current map view</label>
+      <div class="row"><button id="fClear">Clear filters</button></div>
     </div>
   </div>
   <div id="tree"><div class="empty">Sign in with your Google account, then choose your GPX folder in Drive.</div></div>
